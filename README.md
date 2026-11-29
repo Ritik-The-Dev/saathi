@@ -1,29 +1,19 @@
-# Welcome to your Lovable project
+# Saathi — Everyday Access for All
 
-This project was built with [Lovable](https://lovable.dev).
+Voice-first assistant for India. Speak in Hindi, English or Hinglish ("Mujhe apni location bete ko bhejni hai") and Saathi understands the intent, highlights each step on a simulated phone (WhatsApp → chat → attach → location), asks for confirmation, and completes the task.
 
-## Build with Lovable
-
-Open your project in the [Lovable editor](https://lovable.dev) and keep building.
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: connect the project to GitHub and every change made in Lovable is committed straight to your repository.
-- **Full ownership**: this code is yours. Push to your repository and your changes sync back into Lovable, ready for your next prompt.
-
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+## Run with one command (Docker)
 
 ```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
+docker compose up --build
 ```
 
-## Built with
+Open http://localhost:8080 in Chrome (needed for speech recognition). Allow microphone access.
 
-- TanStack Start
-- TypeScript
-- React
-- Tailwind CSS
+Optional: `LOVABLE_API_KEY=... docker compose up --build` enables AI intent understanding; otherwise keyword matching is used.
+
+## Run locally
+
+```sh
+bun install && bun run dev
+```
