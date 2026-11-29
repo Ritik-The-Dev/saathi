@@ -28,3 +28,6 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+- Keep everyday task classification and safe external links in the shared intent module, with guided UI separated from AI inference, so offline fallback and voice confirmation use the same task contract.
+- Treat family messaging, calls and location sharing as explicit simulations; external search and directions use user-confirmed links, so the web prototype never claims device actions it cannot execute.

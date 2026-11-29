@@ -2,7 +2,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Mic, Square, Send, MapPin, Paperclip, ArrowLeft, Camera, FileText, Image as ImageIcon, User, Phone, Check, X, Hand, Sparkles, Keyboard, RotateCcw } from "lucide-react";
 import { useServerFn } from "@tanstack/react-start";
-import { CONTACTS, LANGS, isHindi, type Intent, type Lang, type Recipient } from "@/lib/intent";
+import { CONTACTS, LANGS, confirmationCommand, isHindi, type Intent, type Lang, type Recipient } from "@/lib/intent";
+import { EverydayTask } from "@/components/everyday-task";
+import { Button } from "@/components/ui/button";
 import { understandIntent } from "@/lib/intent.functions";
 import { listen, speak, speechSupported } from "@/lib/speech";
 import { cn } from "@/lib/utils";
@@ -21,10 +23,10 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
-type Stage = "idle" | "listening" | "thinking" | "phone-home" | "wa-chats" | "wa-chat" | "wa-attach" | "wa-location" | "confirm" | "done";
+type Stage = "idle" | "listening" | "thinking" | "phone-home" | "wa-chats" | "wa-chat" | "wa-attach" | "wa-location" | "confirm" | "done" | "task-confirm" | "task-done";
 type Msg = { role: "user" | "assistant"; text: string };
 
-const EXAMPLES = ["Mujhe apni location bete ko bhejni hai.", "I want to share my location with my son.", "WhatsApp par message bhejna hai."];
+const EXAMPLES = ["Bete ko message bhejo ki main ghar aa gaya.", "Beti ko call karo.", "New Delhi railway station ka raasta batao.", "UPI kya hota hai?", "Search for dal recipe", "Mujhe apni location bete ko bhejni hai."];
 
 function stepLine(stage: Stage, r: Recipient, lang: Lang): string {
   const hi = isHindi(lang);
@@ -36,7 +38,7 @@ function stepLine(stage: Stage, r: Recipient, lang: Lang): string {
     "wa-attach": ["अब लोकेशन विकल्प चुनते हैं। 'Location' पर टैप कीजिए।", "Now let's choose the location option. Tap 'Location'."],
     "wa-location": ["यह आपकी लोकेशन है। 'Send live location' दबाइए।", "This is your location. Tap 'Send live location'."],
     confirm: [`क्या आप सच में अपनी लोकेशन अपने ${c.label.hi} को भेजना चाहते हैं?`, `Are you sure you want to share your location with your ${c.label.en}?`],
-    done: ["हो गया! आपकी लोकेशन सफलतापूर्वक शेयर कर दी गई है।", "Done! Your location has been shared successfully."],
+    done: ["प्रैक्टिस पूरी हुई! असली लोकेशन नहीं भेजी गई है।", "Practice completed! No real location was sent."],
   };
   const p = L[stage];
   return p ? (hi ? p[0] : p[1]) : "";
@@ -53,31 +55,57 @@ function Index() {
   const [micOk, setMicOk] = useState(true);
   const stopRef = useRef<(() => void) | null>(null);
   const chatEnd = useRef<HTMLDivElement>(null);
+  const requestRef = useRef(0);
+  const listeningFrom = useRef<Stage>("idle");
   const understand = useServerFn(understandIntent);
   const hi = isHindi(lang);
 
   useEffect(() => { setMicOk(speechSupported()); window.speechSynthesis?.getVoices(); }, []);
+  useEffect(() => () => { requestRef.current += 1; stopRef.current?.(); window.speechSynthesis?.cancel(); }, []);
   useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }, [msgs, interim]);
 
   const say = (text: string) => { setMsgs((m) => [...m, { role: "assistant", text }]); speak(text, lang); };
 
   const go = (s: Stage, r = intent?.recipient) => { setStage(s); if (r) say(stepLine(s, r, lang)); };
 
+  function finishTask() {
+    if (!intent || intent.needsClarification) return;
+    if (intent.action === "share_location") { go("done"); return; }
+    setStage("task-done");
+    say(intent.action === "directions" || intent.action === "search"
+      ? (hi ? "लिंक तैयार है। Google खोलने के लिए नीचे बटन दबाइए।" : "Your link is ready. Select Open Google below.")
+      : (hi ? "प्रैक्टिस पूरी हुई। कोई असली मैसेज या कॉल नहीं किया गया है।" : "Practice completed. No real message or call was made."));
+  }
+
   async function handleText(text: string) {
     if (!text.trim()) return;
+    const currentStage = stage === "listening" ? listeningFrom.current : stage;
+    const command = confirmationCommand(text);
+    if ((currentStage === "confirm" || currentStage === "task-confirm") && command) {
+      setMsgs((m) => [...m, { role: "user", text }]);
+      if (command === "no") cancel(); else finishTask();
+      return;
+    }
+    if (/^(next|continue|आगे|अगला)(\s.*)?$/i.test(text.trim()) && intent?.action === "share_location") {
+      const next: Partial<Record<Stage, Stage>> = { "phone-home": "wa-chats", "wa-chats": "wa-chat", "wa-chat": "wa-attach", "wa-attach": "wa-location", "wa-location": "confirm" };
+      const target = next[currentStage];
+      if (target) { setMsgs((m) => [...m, { role: "user", text }]); go(target); return; }
+    }
+    const request = ++requestRef.current;
     const history = msgs.slice(-8);
     setMsgs((m) => [...m, { role: "user", text }]);
     setStage("thinking");
     try {
-      const res = await understand({ data: { text, lang, history, prevAction: intent?.action ?? null, prevRecipient: intent?.recipient ?? null } });
+      const pending = intent?.needsClarification ? intent : null;
+      const res = await understand({ data: { text: text.slice(0, 500), lang, history: history.map((m) => ({ ...m, text: m.text.slice(0, 500) })), prevAction: pending?.action ?? null, prevRecipient: pending?.recipient ?? null, prevDetails: pending?.details ?? null } });
+      if (request !== requestRef.current) return;
       setIntent(res);
       say(res.reply);
-      if (!res.needsClarification && res.recipient) {
-        const r = res.recipient;
-        setTimeout(() => go("phone-home", r), 2600);
-        setStage("thinking");
-      } else setStage("idle");
+      if (!res.needsClarification && res.action === "share_location" && res.recipient) setStage("phone-home");
+      else if (!res.needsClarification && res.app) setStage("task-confirm");
+      else setStage("idle");
     } catch {
+      if (request !== requestRef.current) return;
       say(hi ? "माफ़ कीजिए, कुछ गड़बड़ हुई। फिर से बोलिए।" : "Sorry, something went wrong. Please try again.");
       setStage("idle");
     }
@@ -87,13 +115,14 @@ function Index() {
     if (stage === "listening") { stopRef.current?.(); return; }
     if (!micOk) { setShowText(true); return; }
     window.speechSynthesis?.cancel();
+    listeningFrom.current = stage;
     setInterim(""); setStage("listening");
     try {
       const { promise, stop } = listen(lang, setInterim);
       stopRef.current = stop;
       const text = await promise;
       setInterim("");
-      if (text) await handleText(text); else setStage(intent && !intent.needsClarification ? stage : "idle");
+      if (text) await handleText(text); else setStage(listeningFrom.current);
     } catch (e) {
       setInterim(""); setStage("idle");
       if (String(e).includes("not-allowed") || String(e).includes("service")) { setMicOk(false); setShowText(true); }
@@ -101,10 +130,11 @@ function Index() {
     }
   }
 
-  function reset() { window.speechSynthesis?.cancel(); setStage("idle"); setIntent(null); setMsgs([]); }
-  function cancel() { say(hi ? "ठीक है, लोकेशन नहीं भेजी गई। और क्या मदद करूँ?" : "Okay, I did not send your location. What else can I help with?"); setStage("idle"); setIntent(null); }
+  function reset() { requestRef.current += 1; stopRef.current?.(); window.speechSynthesis?.cancel(); setInterim(""); setStage("idle"); setIntent(null); setMsgs([]); }
+  function cancel() { requestRef.current += 1; say(hi ? "ठीक है, रद्द कर दिया। कोई असली कार्रवाई नहीं हुई। और क्या मदद करूँ?" : "Okay, cancelled. No real action was taken. What else can I help with?"); setStage("idle"); setIntent(null); }
 
-  const inTask = !["idle", "listening", "thinking"].includes(stage);
+  const displayStage = stage === "listening" ? listeningFrom.current : stage;
+  const inTask = intent?.action === "share_location" && !["idle", "listening", "thinking", "task-confirm", "task-done"].includes(displayStage);
   const r = intent?.recipient ?? "son";
 
   return (
@@ -118,8 +148,8 @@ function Index() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {msgs.length > 0 && <button onClick={reset} aria-label="Start over" className="rounded-full border border-border bg-card p-3 hover:bg-secondary"><RotateCcw className="h-5 w-5" /></button>}
-          <select aria-label="Language" value={lang} onChange={(e) => setLang(e.target.value as Lang)} className="rounded-full border border-border bg-card px-4 py-3 text-lg font-semibold">
+          {msgs.length > 0 && <Button variant="outline" size="icon" onClick={reset} aria-label="Start over" className="h-12 w-12 rounded-full"><RotateCcw className="h-5 w-5" /></Button>}
+          <select aria-label="Language" value={lang} onChange={(e) => { reset(); setLang(e.target.value as Lang); }} className="rounded-full border border-border bg-card px-4 py-3 text-lg font-semibold">
             {LANGS.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
           </select>
         </div>
@@ -148,24 +178,27 @@ function Index() {
             </div>
           )}
 
-          {stage === "confirm" && (
+          {intent && (displayStage === "task-confirm" || displayStage === "task-done") && <div className="mt-6 w-full max-w-2xl"><EverydayTask intent={intent} done={displayStage === "task-done"} hi={hi} onConfirm={finishTask} onCancel={cancel} /></div>}
+
+          {displayStage === "confirm" && (
             <div className="mt-6 w-full max-w-2xl rounded-3xl border-2 border-primary bg-card p-6 text-center shadow-soft">
               <MapPin className="mx-auto h-12 w-12 text-primary" />
               <p className="mt-3 font-display text-2xl font-bold">{stepLine("confirm", r, lang)}</p>
               <p className="mt-1 text-lg text-muted-foreground">{CONTACTS[r].name}</p>
               <div className="mt-6 grid gap-3 sm:grid-cols-2">
-                <button onClick={() => go("done")} className="flex items-center justify-center gap-2 rounded-2xl bg-success px-6 py-5 text-xl font-bold text-success-foreground hover:opacity-90"><Check className="h-7 w-7" />{hi ? "हाँ, लोकेशन भेजें" : "Yes, Send Location"}</button>
-                <button onClick={cancel} className="flex items-center justify-center gap-2 rounded-2xl border-2 border-border bg-background px-6 py-5 text-xl font-bold hover:bg-secondary"><X className="h-7 w-7" />{hi ? "नहीं, रद्द करें" : "No, Cancel"}</button>
+                <p className="text-lg text-muted-foreground sm:col-span-2">{hi ? "प्रैक्टिस · असली लोकेशन नहीं भेजी जाएगी" : "Practice · No real location will be sent"}</p>
+                <Button onClick={finishTask} className="h-auto whitespace-normal rounded-2xl bg-success px-6 py-5 text-xl font-bold text-success-foreground hover:opacity-90"><Check className="h-7 w-7" />{hi ? "हाँ, लोकेशन भेजें" : "Yes, Send Location"}</Button>
+                <Button variant="outline" onClick={cancel} className="h-auto whitespace-normal rounded-2xl border-2 px-6 py-5 text-xl font-bold"><X className="h-7 w-7" />{hi ? "नहीं, रद्द करें" : "No, Cancel"}</Button>
               </div>
             </div>
           )}
 
-          {(!inTask || stage === "done") && (
+          {(
             <div className="mt-10 flex flex-col items-center">
-              <button onClick={startListening} disabled={stage === "thinking"} aria-label={stage === "listening" ? "Stop listening" : "Tap to speak"}
-                className={cn("relative grid h-40 w-40 place-items-center rounded-full bg-primary text-primary-foreground shadow-glow transition-transform hover:scale-105 disabled:opacity-60 sm:h-48 sm:w-48", stage === "listening" && "mic-listening")}>
+              <Button onClick={startListening} disabled={stage === "thinking"} aria-label={stage === "listening" ? "Stop listening" : "Tap to speak"}
+                className={cn("relative grid h-40 w-40 place-items-center rounded-full bg-primary text-primary-foreground shadow-glow transition-transform hover:scale-105 disabled:opacity-60 sm:h-48 sm:w-48 [&_svg]:size-20", stage === "listening" && "mic-listening")}>
                 {stage === "listening" ? <Square className="h-14 w-14" /> : <Mic className="h-20 w-20" />}
-              </button>
+              </Button>
               <p className="mt-5 font-display text-2xl font-bold">
                 {stage === "listening" ? (hi ? "सुन रहा हूँ… बोलिए" : "Listening… speak now") : stage === "thinking" ? (hi ? "समझ रहा हूँ…" : "Understanding…") : (hi ? "बोलने के लिए टैप करें" : "Tap to Speak")}
               </p>
@@ -173,21 +206,21 @@ function Index() {
             </div>
           )}
 
-          {(!inTask || stage === "done") && (
+          {(
             <div className="mt-8 w-full max-w-2xl">
               {(showText || !micOk) ? (
                 <form onSubmit={(e) => { e.preventDefault(); const t = typed; setTyped(""); void handleText(t); }} className="flex gap-2">
-                  <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={hi ? "यहाँ लिखिए…" : "Type here…"} className="min-w-0 flex-1 rounded-2xl border-2 border-border bg-card px-5 py-4 text-xl" />
-                  <button aria-label="Send" className="rounded-2xl bg-primary px-5 text-primary-foreground"><Send className="h-6 w-6" /></button>
+                  <input aria-label="Your request" maxLength={500} disabled={stage === "thinking" || stage === "listening"} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={hi ? "यहाँ लिखिए…" : "Type here…"} className="min-w-0 flex-1 rounded-2xl border-2 border-border bg-card px-5 py-4 text-xl" />
+                  <Button type="submit" disabled={!typed.trim() || stage === "thinking" || stage === "listening"} aria-label="Send" className="h-auto rounded-2xl px-5"><Send className="h-6 w-6" /></Button>
                 </form>
               ) : (
-                <button onClick={() => setShowText(true)} className="mx-auto flex items-center gap-2 text-lg text-muted-foreground underline-offset-4 hover:underline"><Keyboard className="h-5 w-5" />{hi ? "लिखकर बताना है?" : "Prefer to type?"}</button>
+                <Button variant="ghost" onClick={() => setShowText(true)} className="mx-auto flex text-lg text-muted-foreground underline-offset-4 hover:underline"><Keyboard className="h-5 w-5" />{hi ? "लिखकर बताना है?" : "Prefer to type?"}</Button>
               )}
               {msgs.length === 0 && (
                 <div className="mt-8">
                   <p className="mb-3 text-center text-lg text-muted-foreground">{hi ? "आप ऐसे बोल सकते हैं:" : "You can say things like:"}</p>
                   <div className="grid gap-3">
-                    {EXAMPLES.map((e) => <button key={e} onClick={() => handleText(e)} className="rounded-2xl border border-border bg-card px-5 py-4 text-left text-xl hover:border-primary hover:bg-accent">“{e}”</button>)}
+                    {EXAMPLES.map((e) => <Button variant="outline" key={e} onClick={() => handleText(e)} className="h-auto justify-start whitespace-normal rounded-2xl px-5 py-4 text-left text-xl hover:border-primary">“{e}”</Button>)}
                   </div>
                 </div>
               )}
@@ -197,7 +230,7 @@ function Index() {
 
         {inTask && (
           <section className="flex justify-center lg:sticky lg:top-6 lg:self-start">
-            <PhoneSim stage={stage} recipient={r} go={go} hi={hi} />
+            <PhoneSim stage={displayStage} recipient={r} go={go} hi={hi} />
           </section>
         )}
       </div>
@@ -251,7 +284,7 @@ function PhoneSim({ stage, recipient, go, hi }: { stage: Stage; recipient: Recip
         {view === "chats" && (
           <div>
             <div className="bg-wa px-4 py-4 text-lg font-bold text-primary-foreground">WhatsApp</div>
-            {(Object.keys(CONTACTS) as Recipient[]).slice(0, 5).map((k) => {
+            {(Object.keys(CONTACTS) as Recipient[]).map((k) => {
               const row = <button onClick={() => k === recipient && go("wa-chat")} className="flex w-full items-center gap-3 border-b border-border px-4 py-3 text-left"><span className="grid h-11 w-11 place-items-center rounded-full bg-secondary"><User className="h-5 w-5" /></span><span><span className="block font-semibold">{CONTACTS[k].name}</span><span className="text-sm text-muted-foreground">{hi ? "ठीक है" : "Okay"}</span></span></button>;
               return k === recipient ? <Guide key={k} on label={tap} className="z-10">{row}</Guide> : <div key={k} className="opacity-60">{row}</div>;
             })}
