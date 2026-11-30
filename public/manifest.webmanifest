@@ -1,0 +1,30 @@
+{
+  "id": "/",
+  "name": "Saathi — Everyday Access for All",
+  "short_name": "Saathi",
+  "description": "A voice-first companion for India. Speak in Hindi, Hinglish or English and Saathi walks you through WhatsApp, payments, Settings, photos, music and the rest of your phone.",
+  "lang": "hi-IN",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait",
+  "background_color": "#FAF3EA",
+  "theme_color": "#C05A22",
+  "categories": ["utilities", "education", "productivity"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "बोलकर बताइए",
+      "short_name": "बोलिए",
+      "description": "Open Saathi and speak",
+      "url": "/",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

@@ -1,65 +1,87 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { ACTIONS, LANGS, buildIntent, ruleIntent, type Intent } from "./intent";
+import { ACTIONS, GOALS, LANGS, buildIntent, ruleIntent, type Intent } from "./intent";
 
 const Input = z.object({
   text: z.string().min(1).max(500),
   lang: z.enum(LANGS.map((l) => l.code)),
   history: z.array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().max(500) })).max(10),
   prevAction: z.enum(ACTIONS).nullable(),
+  prevGoal: z.enum(GOALS).nullable(),
   prevRecipient: z.enum(["son", "daughter", "wife", "husband", "grandson", "brother"]).nullable(),
   prevDetails: z.string().max(500).nullable(),
 });
 
-const SYSTEM = `You are Saathi, an all-round, gentle voice-first everyday assistant for India, especially elderly users. Understand Hindi, Hinglish, English and Indian languages. Never restrict help to location.
-Choose action: share_location only for sharing whereabouts; send_message for an actual WhatsApp message; call for calling family; directions for travel routes; search for web searches, videos, nearby services, weather or current information; answer for all other useful conversation, learning, translation, technology help, civic services, shopping, bills and everyday advice. Use unknown only when the request is genuinely unintelligible.
-recipient: son, daughter, wife, husband, grandson, brother, or null. beta=son, beti=daughter, patni/biwi=wife, pati=husband, pota=grandson, bhai=brother. Never guess a recipient or substitute unsupported contacts: ask for clarification using unknown if needed.
-details: exact message body for send_message, destination for directions, query for search; otherwise null. Preserve already provided slots ONLY when answering a clarification about that pending task. New explicit requests replace previous task context. Do not treat a general question as a continuation of location sharing. A bare recipient may continue a pending task.
-reply: speak naturally in the selected language (hi-IN Devanagari, mr-IN Marathi, bn-IN Bengali, ta-IN Tamil, te-IN Telugu). For answer give a useful direct answer in 2–4 short sentences, not merely an offer to help. For task actions ask one missing detail or briefly acknowledge preparation.
-This is a web prototype, not a device-control agent. WhatsApp sending, location and family calls are simulations with invented family contacts. Search and directions can open an external website after confirmation, but you cannot see live results. Never claim you sent a message, made a call, booked, paid, set an alarm, changed device settings or obtained live data. For unsupported execution tasks provide actionable guidance with answer, rather than pretending completion. No transactions or account access. Never request OTPs, PINs or passwords. For health, give general safe information, not diagnosis or prescriptions; serious symptoms require urgent professional care (India emergency 112). Never fabricate current facts.`;
+const Plan = z.object({
+  appName: z.string().min(1).max(80),
+  goalLabel: z.string().min(1).max(80),
+  steps: z
+    .array(z.object({ title: z.string().min(1).max(80), instruction: z.string().min(1).max(240) }))
+    .min(1)
+    .max(8),
+});
 
-const Result = z.object({ action: z.enum(ACTIONS), recipient: Input.shape.prevRecipient, details: z.string().max(500).nullable(), reply: z.string().min(1).max(2000) });
+const SYSTEM = `You are Saathi, a gentle voice-first everyday assistant for India, especially elderly users. You help with the WHOLE phone, not one app: Settings (language, font size, display, sound, network), payments (UPI/Paytm), WhatsApp, phone calls, photos, music, alarms, and anything else a person may want to do on a smartphone. Understand Hindi, Hinglish, English and Indian languages.
+
+Pick goal:
+- share_location: share whereabouts on WhatsApp.
+- send_message: an actual WhatsApp message to family.
+- call: calling family.
+- directions: travel routes. search: web searches, videos, weather, current information.
+- change_language: changing the phone's own language. change_font_size: making the phone's text bigger or smaller.
+- pay_upi: sending money / scanning a QR / paying a shop.
+- view_photos: opening the gallery or looking at a photo. play_music: playing a song or bhajan.
+- device_guide: ANY other phone task with no built-in walkthrough (alarm, Wi-Fi, Bluetooth, brightness, torch, screenshot, uninstalling an app, silent mode, hotspot, adding a contact, updating an app, sharing a document, video call, and so on).
+- answer: questions, explanations, translation, advice, information. unknown: only when genuinely unintelligible.
+
+recipient: son, daughter, wife, husband, grandson, brother, or null. beta=son, beti=daughter, patni/biwi=wife, pati=husband, pota=grandson, bhai=brother. Never invent contacts.
+details: message body for send_message; destination for directions; query for search; the named language for change_language; "large" or "small" for change_font_size; otherwise null.
+amount: rupee amount for pay_upi when the person said one, else null.
+plan: REQUIRED for device_guide, otherwise null. appName is the app or screen to open in the person's language; goalLabel names the task; steps are 2-8 short steps in the person's language, each with a short title (the button or setting to touch) and one plain instruction sentence. Order them exactly as the person will do them.
+reply: speak naturally in the selected language (hi-IN Devanagari, mr-IN Marathi, bn-IN Bengali, ta-IN Tamil, te-IN Telugu). For answer give a useful direct answer in 2-4 short sentences, not merely an offer to help. For task goals, briefly say what you will walk them through; do not read out the whole step list.
+
+Safety and honesty rules, always:
+- This is a practice phone inside a web page. Nothing is executed on the person's real device, no message is sent, no call is dialled, no money moves, no setting changes. Never claim you did any of it; say it is practice when you finish.
+- Never ask for an OTP, UPI PIN, card number, CVV or password, and warn clearly that no bank or company ever asks for a PIN or OTP on a call. For pay_upi mention checking the shop name and amount before paying.
+- For payments, do not invent balances, transaction IDs or bank names.
+- For health, give general safe information, not diagnosis or prescriptions; serious symptoms need urgent professional care (India emergency 112).
+- Never fabricate current facts or live data.`;
+
+const Result = z.object({
+  goal: z.enum(GOALS),
+  recipient: Input.shape.prevRecipient,
+  details: z.string().max(500).nullable(),
+  amount: z.number().nullable(),
+  plan: Plan.nullable(),
+  reply: z.string().min(1).max(2000),
+});
 
 export const understandIntent = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => Input.parse(d))
   .handler(async ({ data }): Promise<Intent & { source: "ai" | "rules" }> => {
     const lang = data.lang;
-    const prev = { action: data.prevAction ?? undefined, recipient: data.prevRecipient, details: data.prevDetails };
+    const prev = {
+      action: data.prevAction ?? undefined,
+      goal: data.prevGoal ?? undefined,
+      recipient: data.prevRecipient,
+      details: data.prevDetails,
+    };
     try {
-      const { generateResponse } = await import("@lovable.dev/ai-gateway");
-      const res = await generateResponse({
-        model: "openai/gpt-6.1-sol",
-        instructions: SYSTEM,
-        input: [
-          ...data.history.map((h) => ({ role: h.role, content: h.text })),
-          { role: "user" as const, content: JSON.stringify({ selectedLanguage: lang, pendingTask: prev, request: data.text }) },
-        ],
-        text: {
-          format: {
-            type: "json_schema",
-            name: "intent",
-            strict: true,
-            schema: {
-              type: "object",
-              additionalProperties: false,
-              required: ["action", "recipient", "reply", "details"],
-              properties: {
-                action: { type: "string", enum: [...ACTIONS] },
-                recipient: { type: ["string", "null"], enum: ["son", "daughter", "wife", "husband", "grandson", "brother", null] },
-                reply: { type: "string" },
-                details: { type: ["string", "null"] },
-              },
-            },
-          },
-        },
+      const { askGemini, geminiConfigured } = await import("./gemini");
+      if (!geminiConfigured()) throw new Error("no GEMINI_API_KEY");
+      const raw = await askGemini({
+        system: SYSTEM,
+        history: data.history,
+        payload: { selectedLanguage: lang, pendingTask: prev, request: data.text },
       });
-      let raw = "";
-      for (const item of res.output ?? [])
-        if (item.type === "message") for (const c of item.content ?? []) if (c.type === "output_text") raw += c.text ?? "";
       const p = Result.parse(JSON.parse(raw));
-      const prepared = buildIntent(p.action, p.recipient, lang, p.reply, p.details);
+      // The goal is the contract; `action` is derived from it by buildIntent.
+      const prepared = buildIntent(p.goal, p.recipient, lang, p.reply, p.details, {
+        amount: p.amount,
+        plan: p.plan,
+      });
       // Ready task slots must not be paired with another AI clarification question.
-      return { ...(prepared.app && !prepared.needsClarification ? buildIntent(p.action, p.recipient, lang, undefined, p.details) : prepared), source: "ai" };
+      return { ...(prepared.app && !prepared.needsClarification ? buildIntent(p.goal, p.recipient, lang, undefined, p.details, { amount: p.amount, plan: p.plan }) : prepared), source: "ai" };
     } catch (e) {
       console.error("intent AI failed, using rules", e);
       return { ...ruleIntent(data.text, lang, prev), source: "rules" };

@@ -45,6 +45,7 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-glow: var(--primary-glow);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -193,3 +194,22 @@ body { font-family: var(--font-sans); }
 @keyframes guide { 0%,100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--primary) 60%, transparent); } 50% { box-shadow: 0 0 0 12px color-mix(in oklab, var(--primary) 0%, transparent); } }
 .mic-listening { animation: mic 1.2s ease-out infinite; }
 @keyframes mic { 0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--primary) 55%, transparent); } 100% { box-shadow: 0 0 0 40px color-mix(in oklab, var(--primary) 0%, transparent); } }
+
+/* Installed as a PWA the app runs edge-to-edge; keep content clear of the notch and gesture bar. */
+body {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* The glowing pointer is the main instruction, so keep it, but never make anyone motion-sick. */
+@media (prefers-reduced-motion: reduce) {
+  .guide-glow,
+  .mic-listening {
+    animation: none;
+  }
+  .animate-bounce,
+  .animate-ping,
+  .animate-pulse {
+    animation: none !important;
+  }
+}

@@ -4,5 +4,6 @@ services:
     ports:
       - "8080:8080"
     environment:
-      # Optional: enables AI understanding. Without it, built-in keyword matching is used.
-      - LOVABLE_API_KEY=${LOVABLE_API_KEY:-}
+      # Optional: enables AI understanding with a free Google AI Studio key.
+      # Without it, built-in keyword matching and walkthroughs are used.
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
